@@ -13,6 +13,7 @@ This project:
   - `libsvtav1`
   - `libaom-av1`
   - FFmpeg default AV1 encoder fallback.
+- Provides a simple benchmark script that generates a Markdown report.
 
 ## Requirements
 
@@ -49,6 +50,22 @@ The script will:
 - `quant_step`: `1..63` (default `8`)
 - `profile`: `fast | balanced | quality` (default `balanced`)
 
+## Benchmark + Report
+
+```bash
+chmod +x scripts/benchmark_profiles.sh
+./scripts/benchmark_profiles.sh
+```
+
+The benchmark script is intentionally minimal and currently uses fixed in-file configuration (quick mode defaults).
+
+It generates `reports/benchmark_report.md`.
+The report includes:
+
+- Per-profile encode time.
+- Estimated FPS.
+- Output size.
+- Codec and resolution.
 
 ## Reference
 
