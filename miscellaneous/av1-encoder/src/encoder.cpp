@@ -43,14 +43,36 @@ int mapQuantStepToCrf(int quant_step) {
     return std::clamp(20 + clamped_q, 21, 55);
 }
 
+std::string normalizeProfile(std::string profile) {
+    for (char& c : profile) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (profile != "fast" && profile != "balanced" && profile != "quality") {
+        throw std::runtime_error("Invalid profile: " + profile + " (expected fast|balanced|quality)");
+    }
+    return profile;
+}
+
+int mapCrfByProfile(int base_crf, const std::string& profile) {
+    if (profile == "fast") {
+        return std::min(63, base_crf + 6);
+    }
+    if (profile == "quality") {
+        return std::max(0, base_crf - 6);
+    }
+    return base_crf;
+}
 
 void setEncoderSpeedOptions(const AVCodec* codec,
                             AVDictionary** codec_opts,
-                            int crf) {
+                            int crf,
+                            const std::string& profile) {
     av_dict_set(codec_opts, "crf", std::to_string(crf).c_str(), 0);
 
     if (codec != nullptr && codec->name != nullptr && std::string(codec->name) == "libsvtav1") {
         const char* preset = "8";
+        if (profile == "fast") preset = "12";
+        if (profile == "quality") preset = "4";
 
         av_dict_set(codec_opts, "preset", preset, 0);
         av_dict_set(codec_opts, "tune", "0", 0);
@@ -61,9 +83,17 @@ void setEncoderSpeedOptions(const AVCodec* codec,
     const char* lag_in_frames = "0";
     const char* auto_alt_ref = "0";
 
+    if (profile == "fast") {
+        cpu_used = "8";
+    } else if (profile == "quality") {
+        cpu_used = "4";
+        lag_in_frames = "16";
+        auto_alt_ref = "1";
+    }
 
     av_dict_set(codec_opts, "cpu-used", cpu_used, 0);
     av_dict_set(codec_opts, "row-mt", "1", 0);
+    av_dict_set(codec_opts, "usage", profile == "quality" ? "good" : "realtime", 0);
     av_dict_set(codec_opts, "lag-in-frames", lag_in_frames, 0);
     av_dict_set(codec_opts, "auto-alt-ref", auto_alt_ref, 0);
     av_dict_set(codec_opts, "b", "0", 0);
@@ -88,6 +118,8 @@ void writeEncodedPackets(AVCodecContext* enc_ctx,
 
 void transcodeY4MToWebMAv1(const std::string& input_file,
                            const std::string& output_file,
+                           int quant_step,
+                           const std::string& profile) {
     AVFormatContext* in_fmt_ctx = nullptr;
     AVCodecContext* dec_ctx = nullptr;
     AVFormatContext* out_fmt_ctx = nullptr;
@@ -181,12 +213,19 @@ void transcodeY4MToWebMAv1(const std::string& input_file,
         enc_ctx->max_b_frames = 0;
         enc_ctx->thread_count = std::max(1, av_cpu_count());
 
+        if (profile == "fast") {
+            enc_ctx->thread_count = std::max(2, enc_ctx->thread_count);
+        } else if (profile == "quality") {
+            enc_ctx->thread_count = std::max(1, enc_ctx->thread_count / 2);
+        }
 
         if (out_fmt_ctx->oformat->flags & AVFMT_GLOBALHEADER) {
             enc_ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
         }
 
         const int base_crf = mapQuantStepToCrf(quant_step);
+        const int profile_crf = mapCrfByProfile(base_crf, profile);
+        setEncoderSpeedOptions(encoder, &codec_opts, profile_crf, profile);
         checkAvError(avcodec_open2(enc_ctx, encoder, &codec_opts), "avcodec_open2 (encoder)");
         av_dict_free(&codec_opts);
 
@@ -267,7 +306,8 @@ namespace encoder {
 
 void encode(const std::string& input_file,
             const std::string& output_file,
-            int quant_step) {
+            int quant_step,
+            const std::string& profile) {
     if (quant_step < 1) {
         quant_step = 1;
     }
@@ -275,7 +315,8 @@ void encode(const std::string& input_file,
         quant_step = 63;
     }
 
-    transcodeY4MToWebMAv1(input_file, output_file, quant_step);
+    const std::string normalized_profile = normalizeProfile(profile);
+    transcodeY4MToWebMAv1(input_file, output_file, quant_step, normalized_profile);
 }
 
 } // namespace encoder
